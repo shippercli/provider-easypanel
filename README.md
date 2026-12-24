@@ -141,6 +141,9 @@ source:
   path: "/"
 ```
 
+The app, queue workers and scheduler all use `ref`. When it is omitted, they use
+the profile `branch`.
+
 When `source` is omitted, GitHub, GitLab, and Bitbucket repository metadata from the Shipper project is converted to a public Git URL.
 
 ### EasyPanel GitHub integration

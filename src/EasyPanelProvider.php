@@ -736,7 +736,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             $projectName,
             $serviceName,
             $repository,
-            $this->profileBranch($profile),
+            $this->sourceRef($source, $profile),
             $this->privateRepository($source),
         );
 
@@ -1169,7 +1169,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         object $profile,
     ): void {
         $type = (string) $source['type'];
-        $ref = \is_string($source['ref'] ?? null) ? $source['ref'] : $this->profileBranch($profile);
+        $ref = $this->sourceRef($source, $profile);
         $path = \is_string($source['path'] ?? null) ? $source['path'] : '/';
 
         match ($type) {
@@ -1186,6 +1186,12 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             'dockerfile' => $client->updateDockerfileSource($projectName, $serviceName, (string) $source['dockerfile']),
             default => throw new \RuntimeException('Unsupported EasyPanel source type.'),
         };
+    }
+
+    /** @param array<string, mixed> $source */
+    private function sourceRef(array $source, object $profile): string
+    {
+        return \is_string($source['ref'] ?? null) ? $source['ref'] : $this->profileBranch($profile);
     }
 
     /** @return array<string, mixed>|null */
