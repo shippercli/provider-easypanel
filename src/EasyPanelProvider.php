@@ -62,6 +62,12 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         } catch (\InvalidArgumentException $exception) {
             $errors[] = $exception->getMessage();
         }
+        foreach (['database_password', 'database_root_password'] as $key) {
+            $password = $this->config[$key] ?? null;
+            if ($password !== null && ! \is_int($password) && (! \is_string($password) || $password === '')) {
+                $errors[] = "EasyPanel {$key} must be a nonempty string when configured.";
+            }
+        }
         $source = $this->source($project, $profile);
 
         if ($source === null) {

@@ -52,7 +52,10 @@ example `DB_PASSWORD`), then shared `database_password`, then independent
 generation. The chosen password is sent unchanged to creation and application
 delivery. Profile environment values override project/provider values; existing
 application values can also supply the password when recreating a missing
-service. Empty application passwords and malformed application environment content fail
+service. The root password sent at creation
+is `database_root_password` when set, otherwise a generated value that Shipper does
+not display or store. Empty application, `database_password` or
+`database_root_password` values and malformed application environment content fail
 before database provisioning. Database names/users and host values remain
 controlled by declarations/provider settings. EasyPanel Redis uses the fixed
 ACL user `default`. Shipper exports that username for Redis and corrects the
