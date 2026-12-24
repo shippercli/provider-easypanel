@@ -593,14 +593,14 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
                     || ! \is_string($available[$prefix.'_PASSWORD'] ?? null) || $available[$prefix.'_PASSWORD'] === '') {
                     throw new \RuntimeException("Existing EasyPanel database {$serviceName} requires matching {$prefix} connection settings and a password in the application environment.");
                 }
-                if ($type === 'redis' && $available[$prefix.'_USERNAME'] !== $username) {
-                    $environment = [...$environment,
-                        $prefix.'_HOST' => $available[$prefix.'_HOST'],
-                        $prefix.'_DATABASE' => $databaseName,
-                        $prefix.'_USERNAME' => $username,
-                        $prefix.'_PASSWORD' => $available[$prefix.'_PASSWORD'],
-                    ];
-                }
+                // Workers and the scheduler may be created after the database, and a
+                // generated password is only stored in the application environment.
+                $environment = [...$environment,
+                    $prefix.'_HOST' => $available[$prefix.'_HOST'],
+                    $prefix.'_DATABASE' => $databaseName,
+                    $prefix.'_USERNAME' => $username,
+                    $prefix.'_PASSWORD' => $available[$prefix.'_PASSWORD'],
+                ];
                 continue;
             }
 
