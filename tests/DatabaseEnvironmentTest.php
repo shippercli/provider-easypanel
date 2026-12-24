@@ -108,7 +108,7 @@ final class DatabaseEnvironmentTest extends TestCase
                 $result = (new \ReflectionMethod($provider, 'applyDatabases'))->invoke($provider, $client, $project, 'owned-project', $content);
             } catch (\RuntimeException|\InvalidArgumentException $exception) { $failure = $exception; }
             self::assertSame($valid, $failure === null);
-            if ($failure === null) self::assertSame([], $result);
+            if ($failure === null) self::assertSame(['DB_HOST' => 'db-main', 'DB_DATABASE' => 'main', 'DB_USERNAME' => 'main', 'DB_PASSWORD' => 'retained-secret'], $result);
             else self::assertStringNotContainsString('retained-secret', $failure->getMessage());
             self::assertSame($content === 'DB_PASSWORD="unterminated' ? [] : ['projects.listProjectsAndServices', 'services.mysql.inspectService'], $calls);
         }

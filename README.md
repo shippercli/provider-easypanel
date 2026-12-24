@@ -63,7 +63,8 @@ Re-apply preserves the existing application environment and does not rotate
 passwords for existing database services. An existing service's credentials
 must already be configured in the application or supplied through its configured
 environment. Reuse checks the matching database name and username, a host, and a
-nonempty password before deployment. Malformed or incomplete environment content
+nonempty password before deployment. Those verified values are also written to
+every worker and the scheduler, including ones added after the database. Malformed or incomplete environment content
 fails without rotating the database password. The provider cannot recover a
 previously discarded password.
 
