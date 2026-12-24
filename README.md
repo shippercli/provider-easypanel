@@ -121,6 +121,25 @@ projects:
 
 The resulting EasyPanel project is named `shipper-backend-production-f06044f28547c24eaf3b`. If no profile domain is supplied, Shipper keeps any existing app domains. For an app with no domains, Shipper creates an HTTPS binding using the panel's configured service base domain, when available. Set `automatic_domain: false` in the EasyPanel provider configuration to skip automatic domain creation for internal apps. An explicit profile domain still applies.
 
+### Provider options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `url`, `auth_token` | required | Panel URL and API token. |
+| `managed_prefix` | `shipper-` | Prefix of managed project names. |
+| `service_name` | `app` | Application service name. |
+| `source`, `image` | none | Default source; a profile `source` takes precedence. `image` is used only when no `source` is set. |
+| `env` | none | Variables for every app, worker and scheduler. |
+| `port`, `protocol` | `80`, `http` | Container port and protocol for the domain binding. |
+| `automatic_domain` | `true` | Create a panel-derived HTTPS domain when the app has none. |
+| `private_repository` | `false` | Clone the scheduler repository as private; `source.private` overrides it. |
+| `cron_webhook_token` | derived | Webhook token shared by all scheduler scripts instead of a derived token per script. |
+| `database_environment_prefixes`, `database_password`, `database_root_password` | see above | Database connection variables and passwords. |
+| `reconcile_databases` | `false` | Delete owned databases that are no longer declared during apply. |
+| `destroy_project` | `true` | Delete the managed project once it is empty. |
+| `timeout` | `30` | Seconds allowed for each API request. |
+| `verify_ssl` | `true` | Verify the panel's TLS certificate. |
+
 ## Source types
 
 ### Container image
