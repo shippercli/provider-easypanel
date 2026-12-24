@@ -667,7 +667,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             $existingEnvironment = $this->ownedWorkloadEnvironment($inspected, $projectName, 'WORKER', $workerName);
 
             $this->configureSource($client, $projectName, $workerName, $source, $profile);
-            $this->writeVerifiedEnvironment($client, $project, $projectName, $workerName, $this->environment($projectName, $profile, $databaseEnvironment, $existingEnvironment, $project)."\nSHIPPERCLI_MANAGED_WORKER={$workerName}");
+            $this->writeVerifiedEnvironment($client, $project, $projectName, $workerName, $this->environment($projectName, $profile, [...$databaseEnvironment, 'SHIPPERCLI_MANAGED_WORKER' => $workerName], $existingEnvironment, $project));
             $connection = method_exists($queue, 'connection') ? $queue->connection() : 'database';
             $queueName = method_exists($queue, 'queue') ? $queue->queue() : 'default';
             $command = "php artisan queue:work {$connection} --queue={$queueName}";
@@ -725,7 +725,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
 
         $this->writeVerifiedEnvironment(
             $client, $project, $projectName, $serviceName,
-            $this->environment($projectName, $profile, $databaseEnvironment, $existingEnvironment, $project)."\nSHIPPERCLI_MANAGED_CRON={$serviceName}",
+            $this->environment($projectName, $profile, [...$databaseEnvironment, 'SHIPPERCLI_MANAGED_CRON' => $serviceName], $existingEnvironment, $project),
             'box',
         );
         if ($initialize) {
@@ -1245,7 +1245,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
     /** @param array<string, string> $additional */
     private function environment(string $projectName, object $profile, array $additional = [], string $existing = '', ?object $project = null): string
     {
-        $lines = $existing === '' ? [] : [$existing];
+        $lines = [];
         foreach ([$this->config['env'] ?? null, $this->canonicalEnvironment($project), $this->profileValue($profile, 'env'), $this->profileValue($profile, 'environment'), $this->canonicalEnvironment($profile)] as $value) {
             if (\is_string($value) && \trim($value) !== '') {
                 $lines[] = \trim($value);
@@ -1266,7 +1266,46 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         $lines[] = 'SHIPPERCLI_MANAGED_PROJECT='.$projectName;
         $lines[] = 'SHIPPERCLI_PROFILE='.$this->profileName($profile);
 
-        return \implode("\n", $lines);
+        return $this->mergeEnvironment($existing, \implode("\n", $lines));
+    }
+
+    /**
+     * Append the configured block, replacing the lines it supersedes. Existing lines
+     * are only dropped when the parsed environment stays exactly the same, which
+     * keeps multiline values and references to an earlier value intact.
+     */
+    private function mergeEnvironment(string $existing, string $configured): string
+    {
+        if ($existing === '') {
+            return $configured;
+        }
+        $merged = $existing."\n".$configured;
+        try {
+            $parse = static function (string $environment): array {
+                $values = \Dotenv\Dotenv::parse($environment);
+                \ksort($values);
+
+                return $values;
+            };
+            $expected = $parse($merged);
+            $superseded = $parse($configured);
+            $repeated = \array_flip(\explode("\n", $configured));
+            $kept = \array_filter(
+                \explode("\n", $existing),
+                static fn (string $line): bool => ! isset($repeated[$line])
+                    && ! (\preg_match('/\A([A-Za-z_][A-Za-z0-9_]*)=(?:[^\s"\x27#\\\\$]*|"(?:[^"\\\\]|\\\\.)*")\z/', $line, $matches) === 1
+                        && \array_key_exists($matches[1], $superseded)),
+            );
+            $pruned = \implode("\n", [...$kept, $configured]);
+            if ($parse($pruned) === $expected) {
+                return $pruned;
+            }
+
+            return $parse($existing) === $expected ? $existing : $merged;
+        } catch (\Throwable) {
+            // Callers reject an environment that cannot be parsed.
+            return $merged;
+        }
     }
 
     /** @return array<string, mixed> */

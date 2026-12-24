@@ -60,7 +60,9 @@ username on re-apply for a Shipper-owned Redis service with existing connection
 settings. For MongoDB, authenticate against `admin` and use `DB_DATABASE` to select
 the application database.
 Re-apply preserves the existing application environment and does not rotate
-passwords for existing database services. An existing service's credentials
+passwords for existing database services. Configured variables replace their
+earlier lines instead of accumulating; other lines, comments and values that refer
+to an earlier line are kept. An existing service's credentials
 must already be configured in the application or supplied through its configured
 environment. Reuse checks the matching database name and username, a host, and a
 nonempty password before deployment. Malformed or incomplete environment content
