@@ -25,7 +25,7 @@ final class PlanWorkloadChangesTest extends TestCase
             'Create or update queue worker service: worker-default',
             'Delete owned worker service, no longer declared: worker-old',
             'Delete owned scheduler service: no cron jobs are declared',
-            'Delete owned database service, no longer declared: db-old',
+            'Delete database and its data, no longer declared: db-old',
         ], \array_values(\array_filter($plan['actions'], static fn (string $action): bool => \preg_match('/worker|scheduler|database/', $action) === 1)));
         self::assertSame([], $this->writes);
 
@@ -36,11 +36,29 @@ final class PlanWorkloadChangesTest extends TestCase
         );
     }
 
-    public function testDatabaseDeletionIsNotPlannedWithoutReconciliation(): void
+    public function testUndeclaredDatabaseIsKeptWithoutReconciliation(): void
     {
-        $actions = $this->provider(true, 'box', false)->plan($this->project(), $this->profile())['actions'];
+        $provider = $this->provider(true, 'box', false);
+        $actions = $provider->plan($this->project(), $this->profile())['actions'];
 
-        self::assertSame([], \array_filter($actions, static fn (string $action): bool => \str_contains($action, 'db-old')));
+        self::assertSame(
+            ['Keep database, no longer declared: db-old (set reconcile_databases: true to delete it)'],
+            \array_values(\array_filter($actions, static fn (string $action): bool => \str_contains($action, 'db-old'))),
+        );
+        self::assertTrue($provider->apply($this->project(), $this->profile()), $provider->getLastError());
+        self::assertNotContains('services.mysql.destroyService:db-old', $this->writes);
+    }
+
+    public function testDestroyDeletesAnUndeclaredDatabaseOnlyWithReconciliation(): void
+    {
+        foreach ([false, true] as $reconcile) {
+            $this->writes = [];
+            $provider = $this->provider(true, 'box', $reconcile);
+
+            self::assertTrue($provider->destroy($this->project(), $this->profile()), $provider->getLastError());
+            self::assertContains('services.app.destroyService:app', $this->writes);
+            self::assertSame($reconcile, \in_array('services.mysql.destroyService:db-old', $this->writes, true));
+        }
     }
 
     public function testUnownedSchedulerBlocksPlanAndApplyBeforeAnyWrite(): void

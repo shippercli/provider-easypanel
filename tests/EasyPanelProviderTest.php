@@ -390,6 +390,7 @@ final class EasyPanelProviderTest extends TestCase
         };
         $provider = new EasyPanelProvider([...$this->config(), 'reconcile_databases' => true], $client);
 
+        self::assertContains('Delete database and its data, no longer declared: db-old', $provider->plan($project, $this->profile())['actions']);
         self::assertTrue($provider->apply($project, $this->profile()));
         self::assertContains('services.postgres.destroyService', \array_column($calls, 0));
     }

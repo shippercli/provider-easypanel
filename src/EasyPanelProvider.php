@@ -277,10 +277,11 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         if ($crons === [] && $this->findService($inventory, $projectName, 'scheduler') !== null) {
             $actions[] = 'Delete owned scheduler service: no cron jobs are declared';
         }
-        if ($this->booleanConfig('reconcile_databases', false)) {
-            foreach (array_keys($this->undeclaredDatabases($client, $project, $projectName, $inventory)) as $serviceName) {
-                $actions[] = 'Delete owned database service, no longer declared: '.$serviceName;
-            }
+        $reconcile = $this->booleanConfig('reconcile_databases', false);
+        foreach (array_keys($this->undeclaredDatabases($client, $project, $projectName, $inventory)) as $serviceName) {
+            $actions[] = $reconcile
+                ? 'Delete database and its data, no longer declared: '.$serviceName
+                : 'Keep database, no longer declared: '.$serviceName.' (set reconcile_databases: true to delete it)';
         }
 
         return $actions;
@@ -455,7 +456,9 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
 
             $this->destroyWorkers($client, $project, $projectName);
             $this->destroyCron($client, $project, $projectName);
-            $this->reconcileDatabases($client, $project, $projectName, removeDeclared: $removeDeclaredDatabases);
+            if ($removeDeclaredDatabases || $this->booleanConfig('reconcile_databases', false)) {
+                $this->reconcileDatabases($client, $project, $projectName, removeDeclared: $removeDeclaredDatabases);
+            }
             $client->destroyAppService($projectName, $serviceName);
 
             $remaining = $client->listProjectsAndServices();
