@@ -406,7 +406,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         return $this->destroyTarget($project, $profile, $this->managedProjectName($project, $profile));
     }
 
-    private function destroyTarget(object $project, object $profile, string $projectName, bool $removeDeclaredDatabases = false): bool
+    private function destroyTarget(object $project, object $profile, string $projectName, bool $removeUndeclaredDatabases = false): bool
     {
         $this->lastError = '';
         $errors = $this->validateConnectionConfig();
@@ -456,9 +456,11 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
 
             $this->destroyWorkers($client, $project, $projectName);
             $this->destroyCron($client, $project, $projectName);
-            if ($removeDeclaredDatabases || $this->booleanConfig('reconcile_databases', false)) {
-                $this->reconcileDatabases($client, $project, $projectName, removeDeclared: $removeDeclaredDatabases);
+            $created = $this->undeclaredDatabases($client, $project, $projectName, $inventory, true);
+            if (! $removeUndeclaredDatabases && ! $this->booleanConfig('reconcile_databases', false)) {
+                $created = \array_diff_key($created, $this->undeclaredDatabases($client, $project, $projectName, $inventory, false));
             }
+            $this->destroyDatabases($client, $projectName, $created);
             $client->destroyAppService($projectName, $serviceName);
 
             $remaining = $client->listProjectsAndServices();
@@ -543,7 +545,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             return false;
         }
 
-        return $this->destroyTarget($project, $profile, $this->scopedProjectName($project, $profile, $matches[0]['domain']), removeDeclaredDatabases: true);
+        return $this->destroyTarget($project, $profile, $this->scopedProjectName($project, $profile, $matches[0]['domain']), removeUndeclaredDatabases: true);
     }
 
     public function getLastError(): string
@@ -914,10 +916,16 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
     }
 
     /** @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>}|null $inventory */
-    private function reconcileDatabases(EasyPanelClient $client, object $project, string $projectName, ?array $inventory = null, bool $removeDeclared = false): void
+    private function reconcileDatabases(EasyPanelClient $client, object $project, string $projectName, ?array $inventory = null): void
     {
         $inventory ??= $client->listProjectsAndServices();
-        foreach ($this->undeclaredDatabases($client, $project, $projectName, $inventory, $removeDeclared) as $serviceName => $type) {
+        $this->destroyDatabases($client, $projectName, $this->undeclaredDatabases($client, $project, $projectName, $inventory, false));
+    }
+
+    /** @param array<string, string> $databases service name => database type */
+    private function destroyDatabases(EasyPanelClient $client, string $projectName, array $databases): void
+    {
+        foreach ($databases as $serviceName => $type) {
             try {
                 $client->destroyDatabaseService($type, $projectName, $serviceName);
             } catch (\RuntimeException $exception) {

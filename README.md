@@ -199,7 +199,8 @@ providers:
 ```
 
 `plan` lists every undeclared database and whether it is kept or deleted. Destroy
-keeps declared databases. Orphan-preview cleanup removes all databases that Shipper
+also deletes the declared databases that Shipper created, together with their
+data, so back up anything you still need first. Orphan-preview cleanup removes all databases that Shipper
 created for that preview.
 
 After deleting the marked service, the provider deletes its project only when `destroy_project` is enabled and no services remain. Set `destroy_project: false` to retain empty managed projects. The core orphan-preview flow enumerates marked app services through their configured domains and routes deletion through the same ownership checks.

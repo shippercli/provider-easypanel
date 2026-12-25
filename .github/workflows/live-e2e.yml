@@ -132,6 +132,7 @@ jobs:
               auth_token: "${EASYPANEL_AUTH_TOKEN}"
               managed_prefix: "s-"
               service_name: "web"
+              reconcile_databases: true
               source:
           YAML
           case "$SHIPPER_E2E_SOURCE" in

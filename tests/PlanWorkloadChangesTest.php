@@ -49,15 +49,17 @@ final class PlanWorkloadChangesTest extends TestCase
         self::assertNotContains('services.mysql.destroyService:db-old', $this->writes);
     }
 
-    public function testDestroyDeletesAnUndeclaredDatabaseOnlyWithReconciliation(): void
+    public function testDestroyDeletesDeclaredDatabasesAndUndeclaredOnesOnlyWithReconciliation(): void
     {
         foreach ([false, true] as $reconcile) {
             $this->writes = [];
-            $provider = $this->provider(true, 'box', $reconcile);
+            $provider = $this->provider(true, 'box', $reconcile, ['db-main']);
 
             self::assertTrue($provider->destroy($this->project(), $this->profile()), $provider->getLastError());
             self::assertContains('services.app.destroyService:app', $this->writes);
+            self::assertContains('services.mysql.destroyService:db-main', $this->writes);
             self::assertSame($reconcile, \in_array('services.mysql.destroyService:db-old', $this->writes, true));
+            self::assertNotContains('services.mysql.destroyService:db-manual', $this->writes);
         }
     }
 
@@ -73,14 +75,15 @@ final class PlanWorkloadChangesTest extends TestCase
         }
     }
 
-    private function provider(bool $schedulerOwned, string $schedulerType, bool $reconcile): EasyPanelProvider
+    /** @param list<string> $createdDatabases */
+    private function provider(bool $schedulerOwned, string $schedulerType, bool $reconcile, array $createdDatabases = []): EasyPanelProvider
     {
         $config = [
             'url' => 'https://fixture.test', 'auth_token' => 'synthetic', 'automatic_domain' => false, 'reconcile_databases' => $reconcile,
             'source' => ['type' => 'image', 'image' => 'nginx:alpine'],
         ];
         $name = (new \ReflectionMethod(EasyPanelProvider::class, 'managedProjectName'))->invoke(new EasyPanelProvider($config), $this->project(), $this->profile());
-        $hash = (new \ReflectionMethod(EasyPanelProvider::class, 'databaseScopeHash'))->invoke(new EasyPanelProvider($config), $name, 'db-old');
+        $hash = static fn (string $database): string => (new \ReflectionMethod(EasyPanelProvider::class, 'databaseScopeHash'))->invoke(new EasyPanelProvider($config), $name, $database);
         $owner = "SHIPPERCLI_MANAGED=1\nSHIPPERCLI_MANAGED_PROJECT={$name}";
         $services = ['app' => 'app', 'worker-old' => 'app', 'worker-manual' => 'app', 'scheduler' => $schedulerType, 'db-old' => 'mysql', 'db-manual' => 'mysql'];
         $environments = [
@@ -88,9 +91,13 @@ final class PlanWorkloadChangesTest extends TestCase
             'worker-old' => $owner."\nSHIPPERCLI_MANAGED_WORKER=worker-old",
             'worker-manual' => 'MANUAL=1',
             'scheduler' => $schedulerOwned ? $owner."\nSHIPPERCLI_MANAGED_CRON=scheduler" : 'MANUAL=1',
-            'db-old' => $owner."\nSHIPPERCLI_DATABASE_CREATED={$hash}",
+            'db-old' => $owner."\nSHIPPERCLI_DATABASE_CREATED={$hash('db-old')}",
             'db-manual' => 'MANUAL=1',
         ];
+        foreach ($createdDatabases as $database) {
+            $services[$database] = 'mysql';
+            $environments[$database] = $owner."\nSHIPPERCLI_DATABASE_CREATED={$hash($database)}";
+        }
         $client = new EasyPanelClient('https://fixture.test', 'synthetic', transport: function (string $procedure, array $input) use (&$services, &$environments, $name): array {
             $service = $input['serviceName'] ?? '';
             if ($procedure === 'projects.listProjectsAndServices') {
