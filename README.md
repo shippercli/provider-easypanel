@@ -185,9 +185,23 @@ marker for the configured project and service. It preserves unmarked and legacy
 databases. The current EasyPanel API client has no database environment update
 operation, so existing databases cannot be adopted safely.
 
-Destroy can remove a marked database that is absent from the current project
-declarations, even when `reconcile_databases` is disabled. Keep any databases
-you intend to preserve declared in the project passed to destroy.
+Apply deletes owned workers that are no longer declared and the owned scheduler
+when no cron jobs are declared. `plan` lists each of these deletions.
+
+A database that is removed from the configuration, or renamed, is kept with its
+data. Set `reconcile_databases: true` in the provider configuration to let apply
+and destroy delete Shipper-created databases that are no longer declared:
+
+```yaml
+providers:
+  easypanel:
+    reconcile_databases: true
+```
+
+`plan` lists every undeclared database and whether it is kept or deleted. Destroy
+also deletes the declared databases that Shipper created, together with their
+data, so back up anything you still need first. Orphan-preview cleanup removes all databases that Shipper
+created for that preview.
 
 After deleting the marked service, the provider deletes its project only when `destroy_project` is enabled and no services remain. Set `destroy_project: false` to retain empty managed projects. The core orphan-preview flow enumerates marked app services through their configured domains and routes deletion through the same ownership checks.
 
@@ -342,6 +356,8 @@ The application `service_name` must differ from every declared database service
 (`db-` plus its normalized name) and active queue worker (`worker-` plus its
 normalized name). The fixed `scheduler` service name is reserved, including when
 no cron jobs are declared, because scheduler reconciliation inspects that name.
+A `scheduler` service in the managed project that Shipper does not own blocks
+both plan and apply.
 Active queue names and cron script names must also remain distinct after
 lowercasing, punctuation normalization and truncation to 48 characters.
 Configuration validation rejects these conflicts before deployment API calls.

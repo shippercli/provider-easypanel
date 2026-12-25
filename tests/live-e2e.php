@@ -100,6 +100,7 @@ $providerConfig = [
     'auth_token' => $token,
     'managed_prefix' => $prefix,
     'service_name' => $expectedService,
+    'reconcile_databases' => true,
     'source' => $source,
 ];
 $provider = new EasyPanelProvider($providerConfig, $client);

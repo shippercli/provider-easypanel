@@ -92,6 +92,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         $source = $this->source($project, $profile) ?? ['type' => 'unknown'];
         $domain = $this->normalizeDomain($this->profileValue($profile, 'domain'));
         $blocked = null;
+        $workloadActions = [];
         $errors = $this->validate($project, $profile);
         if ($errors !== []) {
             $blocked = implode(' ', $errors);
@@ -124,6 +125,9 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
                             $client, $project, $projectName, $inventory, $applicationEnvironment,
                         );
                     }
+                    if ($blocked === null) {
+                        $workloadActions = $this->workloadActions($client, $project, $projectName, $inventory);
+                    }
                 }
             } catch (\Throwable) {
                 $blocked = 'Unable to verify EasyPanel ownership. Check API access before planning changes.';
@@ -135,6 +139,8 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             'Configure '.$this->sourceDescription($source),
             'Apply environment variables and Shipper ownership marker',
         ];
+
+        $actions = [...$actions, ...$workloadActions];
 
         if ($domain !== null) {
             $actions[] = 'Create or reuse HTTPS domain: '.$domain;
@@ -226,7 +232,8 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         $crons = $this->sectionDeclared($project, 'cron', 'cron') && method_exists($project, 'cron')
             ? $project->cron() : [];
         $scheduler = $this->findService($inventory, $projectName, 'scheduler');
-        if ($scheduler !== null && $crons !== []) {
+        // Apply updates this service, or deletes it when no cron jobs are declared.
+        if ($scheduler !== null) {
             if (($scheduler['type'] ?? null) !== 'box') {
                 return 'EasyPanel scheduler service name is already used by a non-Box service.';
             }
@@ -239,6 +246,45 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         }
 
         return null;
+    }
+
+    /**
+     * @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>} $inventory
+     * @return list<string>
+     */
+    private function workloadActions(EasyPanelClient $client, object $project, string $projectName, array $inventory): array
+    {
+        $actions = [];
+        $databases = $this->sectionDeclared($project, 'databases', 'databases') && method_exists($project, 'databases')
+            ? $project->databases() : [];
+        foreach ($databases as $database) {
+            if (method_exists($database, 'name')) {
+                $actions[] = 'Create or reuse '.$this->databaseType($database).' database service: '.$this->databaseServiceName($database->name());
+            }
+        }
+        $workers = $this->desiredWorkers($project);
+        foreach (array_keys($workers) as $workerName) {
+            $actions[] = 'Create or update queue worker service: '.$workerName;
+        }
+        $crons = $this->sectionDeclared($project, 'cron', 'cron') && method_exists($project, 'cron')
+            ? $project->cron() : [];
+        if ($crons !== []) {
+            $actions[] = 'Create or update the scheduler service for declared cron jobs';
+        }
+        foreach ($this->undeclaredWorkers($client, $inventory, $projectName, $workers) as $workerName) {
+            $actions[] = 'Delete owned worker service, no longer declared: '.$workerName;
+        }
+        if ($crons === [] && $this->findService($inventory, $projectName, 'scheduler') !== null) {
+            $actions[] = 'Delete owned scheduler service: no cron jobs are declared';
+        }
+        $reconcile = $this->booleanConfig('reconcile_databases', false);
+        foreach (array_keys($this->undeclaredDatabases($client, $project, $projectName, $inventory)) as $serviceName) {
+            $actions[] = $reconcile
+                ? 'Delete database and its data, no longer declared: '.$serviceName
+                : 'Keep database, no longer declared: '.$serviceName.' (set reconcile_databases: true to delete it)';
+        }
+
+        return $actions;
     }
 
     public function apply(object $project, object $profile): bool
@@ -360,7 +406,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
         return $this->destroyTarget($project, $profile, $this->managedProjectName($project, $profile));
     }
 
-    private function destroyTarget(object $project, object $profile, string $projectName, bool $removeDeclaredDatabases = false): bool
+    private function destroyTarget(object $project, object $profile, string $projectName, bool $removeUndeclaredDatabases = false): bool
     {
         $this->lastError = '';
         $errors = $this->validateConnectionConfig();
@@ -410,7 +456,11 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
 
             $this->destroyWorkers($client, $project, $projectName);
             $this->destroyCron($client, $project, $projectName);
-            $this->reconcileDatabases($client, $project, $projectName, removeDeclared: $removeDeclaredDatabases);
+            $created = $this->undeclaredDatabases($client, $project, $projectName, $inventory, true);
+            if (! $removeUndeclaredDatabases && ! $this->booleanConfig('reconcile_databases', false)) {
+                $created = \array_diff_key($created, $this->undeclaredDatabases($client, $project, $projectName, $inventory, false));
+            }
+            $this->destroyDatabases($client, $projectName, $created);
             $client->destroyAppService($projectName, $serviceName);
 
             $remaining = $client->listProjectsAndServices();
@@ -495,7 +545,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             return false;
         }
 
-        return $this->destroyTarget($project, $profile, $this->scopedProjectName($project, $profile, $matches[0]['domain']), removeDeclaredDatabases: true);
+        return $this->destroyTarget($project, $profile, $this->scopedProjectName($project, $profile, $matches[0]['domain']), removeUndeclaredDatabases: true);
     }
 
     public function getLastError(): string
@@ -642,13 +692,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             ? $project->queues()
             : [];
         $inventory = $client->listProjectsAndServices();
-        $desired = [];
-        foreach ($queues as $name => $queue) {
-            if (! method_exists($queue, 'enabled') || $queue->enabled()) {
-                $desired['worker-'.$this->slug((string) $name)] = true;
-            }
-        }
-        $this->reconcileWorkers($client, $inventory, $projectName, $desired);
+        $this->reconcileWorkers($client, $inventory, $projectName, $this->desiredWorkers($project));
 
         foreach ($queues as $name => $queue) {
             if (method_exists($queue, 'enabled') && ! $queue->enabled()) {
@@ -809,6 +853,38 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
     /** @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>} $inventory @param array<string, bool> $desired */
     private function reconcileWorkers(EasyPanelClient $client, array $inventory, string $projectName, array $desired): void
     {
+        foreach ($this->undeclaredWorkers($client, $inventory, $projectName, $desired) as $workerName) {
+            $client->destroyAppService($projectName, $workerName);
+            $this->assertServiceAbsent($client, $projectName, $workerName);
+        }
+    }
+
+    /** @return array<string, true> */
+    private function desiredWorkers(object $project): array
+    {
+        $queues = $this->sectionDeclared($project, 'queues', 'queues') && method_exists($project, 'queues')
+            ? $project->queues()
+            : [];
+        $desired = [];
+        foreach ($queues as $name => $queue) {
+            if (! method_exists($queue, 'enabled') || $queue->enabled()) {
+                $desired['worker-'.$this->slug((string) $name)] = true;
+            }
+        }
+
+        return $desired;
+    }
+
+    /**
+     * Owned worker services that apply and destroy delete.
+     *
+     * @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>} $inventory
+     * @param array<string, bool> $desired
+     * @return list<string>
+     */
+    private function undeclaredWorkers(EasyPanelClient $client, array $inventory, string $projectName, array $desired): array
+    {
+        $undeclared = [];
         foreach ($inventory['services'] as $service) {
             $workerName = (string) ($service['name'] ?? '');
             if (($service['projectName'] ?? null) !== $projectName || ($service['type'] ?? null) !== 'app'
@@ -820,10 +896,11 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             if ($this->hasEnvironmentLine($env, self::MANAGED_MARKER)
                 && $this->hasEnvironmentLine($env, 'SHIPPERCLI_MANAGED_PROJECT='.$projectName)
                 && $this->hasEnvironmentLine($env, 'SHIPPERCLI_MANAGED_WORKER='.$workerName)) {
-                $client->destroyAppService($projectName, $workerName);
-                $this->assertServiceAbsent($client, $projectName, $workerName);
+                $undeclared[] = $workerName;
             }
         }
+
+        return $undeclared;
     }
 
     /** @param array<string, mixed> $service */
@@ -839,9 +916,39 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
     }
 
     /** @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>}|null $inventory */
-    private function reconcileDatabases(EasyPanelClient $client, object $project, string $projectName, ?array $inventory = null, bool $removeDeclared = false): void
+    private function reconcileDatabases(EasyPanelClient $client, object $project, string $projectName, ?array $inventory = null): void
     {
         $inventory ??= $client->listProjectsAndServices();
+        $this->destroyDatabases($client, $projectName, $this->undeclaredDatabases($client, $project, $projectName, $inventory, false));
+    }
+
+    /** @param array<string, string> $databases service name => database type */
+    private function destroyDatabases(EasyPanelClient $client, string $projectName, array $databases): void
+    {
+        foreach ($databases as $serviceName => $type) {
+            try {
+                $client->destroyDatabaseService($type, $projectName, $serviceName);
+            } catch (\RuntimeException $exception) {
+                // The deletion may have succeeded even if the acknowledgement was invalid.
+                $remaining = $client->listProjectsAndServices();
+                if ($this->findService($remaining, $projectName, $serviceName) !== null) {
+                    throw $exception;
+                }
+
+                continue;
+            }
+            $this->assertServiceAbsent($client, $projectName, $serviceName);
+        }
+    }
+
+    /**
+     * Owned database services that reconciliation deletes, as service name => type.
+     *
+     * @param array{projects: array<int, array<string, mixed>>, services: array<int, array<string, mixed>>} $inventory
+     * @return array<string, string>
+     */
+    private function undeclaredDatabases(EasyPanelClient $client, object $project, string $projectName, array $inventory, bool $removeDeclared = false): array
+    {
         $desired = [];
         if (! $removeDeclared && $this->sectionDeclared($project, 'databases', 'databases') && method_exists($project, 'databases')) {
             foreach ($project->databases() as $database) {
@@ -850,6 +957,7 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
                 }
             }
         }
+        $undeclared = [];
         foreach ($inventory['services'] as $service) {
             $serviceName = (string) ($service['name'] ?? '');
             $type = (string) ($service['type'] ?? '');
@@ -860,20 +968,11 @@ final class EasyPanelProvider implements DeploymentLogsProviderInterface, Deploy
             $inspected = $client->inspectDatabaseService($type, $projectName, $serviceName);
             $env = is_string($inspected['env'] ?? null) ? $inspected['env'] : '';
             if ($this->databaseCreatedMarkerMatches($env, $projectName, $serviceName)) {
-                try {
-                    $client->destroyDatabaseService($type, $projectName, $serviceName);
-                } catch (\RuntimeException $exception) {
-                    // The deletion may have succeeded even if the acknowledgement was invalid.
-                    $remaining = $client->listProjectsAndServices();
-                    if ($this->findService($remaining, $projectName, $serviceName) !== null) {
-                        throw $exception;
-                    }
-
-                    continue;
-                }
-                $this->assertServiceAbsent($client, $projectName, $serviceName);
+                $undeclared[$serviceName] = $type;
             }
         }
+
+        return $undeclared;
     }
 
     private function assertServiceAbsent(EasyPanelClient $client, string $projectName, string $serviceName): void
